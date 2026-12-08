@@ -4,41 +4,47 @@ import os
 import json
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import statsmodels.formula.api as smf
 import pingouin as pg 
-from matplotlib.patches import Patch
+import tabulate
+import matplotlib.pyplot as plt
 import seaborn as sns
-from scipy.stats import pearsonr
-from scipy.stats import ttest_1samp, ttest_rel
-from scipy.stats import gaussian_kde
-from matplotlib.patches import Polygon
-
-
-# %%
-# colors 
-color_dict = {
-    "semantic": "#E69F00", 
-    "visual": "#0072B2", 
-    "mixed": "#009E73", 
-    "difference": "#000000",
-}
-
-colors_palette = list(color_dict.values())
-sns.set_palette(colors_palette)
-sns.set_theme(style="ticks")
 
 # %%
 #  set directories
 script_dir = os.path.dirname(os.path.abspath(__file__))
 os.chdir(os.path.dirname(script_dir))
 
-save=False
+# save or not no save
+save=True
 results_dir = "./results/v1_frequentist"
 figures_dir = "./figures/v1_final"
 
 # %%
+# theme
+sns.set_theme(style="ticks")
+fg_size = (7,5)
 
+# colors 
+color_dict = {
+    "semantic": "#E69F00", 
+    "visual": "#0072B2", 
+    "mixed": "#009E73", 
+    "difference": "#000000",
+    "long": "#000000", 
+    "short": "#7474744B", 
+}
+
+colors_palette = list(color_dict.values())
+sns.set_palette(colors_palette)
+
+# for post processing 
+plt.rcParams['svg.fonttype'] = 'none'
+
+# format table 
+def as_table(df): 
+    return tabulate(df, headers='keys', tablefmt='github', floatfmt='.3g', showindex=False).replace('_', ' ')
+
+# %%
 def load_data():
     # load data - visual vs. semantic
     vs_data = pd.read_csv("./output_data/aggregated/aggregated_v1_vs.csv")
@@ -48,8 +54,10 @@ def load_data():
     with open("./output_data/excluded_sessions/exclude_sessions_v1.json", "r") as file:
         excluded = json.load(file)["to_exclude"]
 
+    print(f"Before exclusion: {vs_data.session_id.nunique()} sessions")
     vs_data = vs_data.loc[~vs_data.session_id.isin(excluded)]
     mixed_data = mixed_data.loc[~mixed_data.session_id.isin(excluded)]
+    print(f"After exclusion: {vs_data.session_id.nunique()} sessions")
 
     # concat data files
     vs_data["p"] = vs_data["accuracy"]
@@ -57,6 +65,8 @@ def load_data():
 
     rel_cols = ["session_id", "time", "condition_name", "condition", "dprime", "p"]
     complete_data = pd.concat([vs_data[rel_cols], mixed_data[rel_cols]])
+
+    complete_data["p_centered"] = complete_data["p"] - 0.5
 
     complete_data = complete_data.assign(
         condition_name = pd.Categorical(
@@ -66,7 +76,7 @@ def load_data():
         ),
         encoding_time = pd.Categorical(
             complete_data.time.map({.4: "short", 2.: "long"}),
-            categories=['short', 'long'],  
+            categories=['long', 'short'],  
             ordered=True
         )
     )
@@ -75,157 +85,69 @@ def load_data():
 complete_data = load_data()
 print("Total n = ", complete_data.session_id.nunique())
 
-# %% 
-# Test VISUAL vs SEMANTIC 
-# 1. Repeated measures ANOVA
-rm_anova = pg.rm_anova(
-    data=complete_data.loc[complete_data.condition!=0], 
-    dv='dprime', 
-    within=['condition_name', 'encoding_time'],
-    subject='session_id'
-    )
-print("\n##### ANOVA #####\n", rm_anova)
+# %%
+# Test VISUAL vs SEMANTIC vs VISUO-SEMANTIC PERCENTAGE
+result_str = "# WM RESULT TABLES"
 
-# 2. Post-hoc pairwise comparisons with Cohen's d
-posthocs = pg.pairwise_tests(
-    data=complete_data.loc[complete_data.condition!=0], 
-    dv='dprime',
+# DESCRIPTIVE
+descriptive = complete_data.groupby(['condition_name', 'encoding_time'], observed=True)['p'].describe().reset_index()
+result_str += "\n\n## DESCRIPTIVE\n"
+result_str += as_table(descriptive)
+
+# REPEATED MEASURES ANOVA 
+# WITHOUT MIXED
+rm_anova = pg.rm_anova(
+    data=complete_data.loc[complete_data.condition_name!="mixed"], 
+    dv='p', 
     within=['condition_name', 'encoding_time'],
     subject='session_id',
-    effsize='cohen'
     )
-print("\n##### POSTHOC #####\n", posthocs)
+result_str += "\n\n## ANOVA\n"
+result_str += as_table(rm_anova[['Source', 'ddof1', 'ddof2', 'F', 'p_unc', 'ng2']])
 
-# 3. Save results
-outname = "deprime_memory"
-if save:
-    rm_anova.to_csv(f'results/v1/{outname}_anova.csv')
-    posthocs.to_csv(f'results/v1/{outname}_posthocs.csv')
-
-# %%
-# plot INTERACTION semantic and visual ()
-plt.figure(figsize=(4,4))
-point = sns.pointplot(
-    data=complete_data.loc[complete_data.condition!=0], 
-    x="time", 
-    y="dprime", 
-    hue="condition_name", 
-    hue_order= ["semantic", "visual"],
-    palette=color_dict,
-    errorbar=("ci", 95),
-    dodge=0.1,
-    markers="o",
-    linestyles="-",
-    capsize=0.1,              # same as barplot
-    err_kws={"linewidth": 1.5},  # same as barplot
-    legend=False
-)
-
-
-point.set_ylim(bottom=0.2, top=1.2)
-outname = "interaction_plot"
-
-# save 
-if save:
-    plt.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight", facecolor="white")
-    complete_data.to_csv(f"figures/v1_final/{outname}.csv", index=False)
-
-# %%
-# plot INTERACTION 
-# as horizontal barplot with FacetGrid (long | short)
-
-g = sns.FacetGrid(
+# POST-HOC pairwise comparisons with Cohen's d
+# WITH MIXED
+posthocs = pg.pairwise_tests(
     data=complete_data,
-    col="encoding_time",
-    col_order=["long", "short"],
-    height=3,
-    aspect=1,
-    sharex=True,
-    sharey=True
-)
-
-g.map_dataframe(
-    sns.barplot,
-    x="p",
-    y="condition_name",
-    order=["semantic", "visual", "mixed"],
-    # hue="condition_name",
-    hue_order=["semantic", "visual", "mixed"],
-    palette=color_dict,
-    errorbar=("ci", 95),
-    capsize=0.1,
-    err_kws={"linewidth": 1.5},
-    orient="h",
-    legend=False
-)
-
-g.set_xlabels("dprime")
-g.set_ylabels("condition")
-# g.set(xlim=(-0.2, 1.2))
-# g.set(xlim=(0.4, .8))
-g.set_titles(col_template="{col_name}")
-outname = "interaction_barplot"
-
-
-# save
-save=False
-if save:
-    g.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight", facecolor="white")
-
-# %%
-# test SEMANTIC vs DISTRACTOR / VISUAL
-# 1. Repeated measures ANOVA
-rm_anova = pg.rm_anova(
-    data=complete_data.loc[complete_data.condition_name!="visual"], 
-    dv='dprime', 
-    within=['condition_name', 'encoding_time'],
-    subject='session_id'
-    )
-print("\n##### ANOVA #####\n", rm_anova)
-
-# 2. Post-hoc pairwise comparisons with Cohen's d
-posthocs = pg.pairwise_tests(
-    data=complete_data.loc[complete_data.condition_name!="visual"], 
-    dv='dprime',
+    dv='p',
     within=['condition_name', 'encoding_time'],
     subject='session_id',
     effsize='cohen'
     )
-print("\n##### POSTHOC #####\n", posthocs)
+result_str += "\n\n## POSTHOC\n"
+result_str += as_table(posthocs[['Contrast', 'condition_name', 'A', 'B', 'T', 'dof', 'p_unc', 'cohen']])
 
-# 3. Save results
-outname = "deprime_semantic_memory"
-if save:
-    rm_anova.to_csv(f'results/v1/{outname}_anova.csv')
-    posthocs.to_csv(f'results/v1/{outname}_posthocs.csv')
+# write out
+outname = "wm_result_tables.md"
+with open(f'results/v1/{outname}', 'w') as md: 
+    md.write(result_str)
 
 # %%
-# plot SEMANTIC MAIN effect
-plt.figure(figsize=(4,4))
-point = sns.pointplot(
-    data=complete_data.loc[complete_data.condition_name!="visual"], 
-    x="time", 
-    y="dprime", 
-    hue="condition_name", 
-    hue_order= ["semantic", "mixed"],
-    palette=color_dict,
+# SIMPLE BARPLOT
+# SEMANTIC - VISUAL - PERCENTAGE CHOSEN
+
+bar = plt.figure(figsize=fg_size)
+ax = sns.barplot(
+    data=complete_data,
+    x="condition_name",
+    y="p_centered",
+    order=["semantic", "visual", "mixed"],
+    hue="encoding_time",
+    palette={"long": "#000000", "short": "#FF40CF"},
     errorbar=("ci", 95),
-    dodge=0.1,
-    markers="o",
-    linestyles="-",
-    capsize=0,             
-    err_kws={"linewidth": 2},
-    legend=False
+    capsize=0.3,
+    err_kws={"linewidth": 1.5}
 )
 
-point.set_ylim(bottom=-0.2, top=1.2)
-outname = "semantic_plot"
+# re-map ticks
+ax.set_yticklabels(map(lambda tick: f"{tick + 0.5:.2f}", ax.get_yticks()))
 
-if save: 
-    plt.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight", facecolor="white")
+if save:
+    outname = "barplot_wm_percentage"
+    bar.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight", facecolor="white")
 
 # %% 
-# TEST ADDITIVITY
+# TEST ADDITIVITY S = V + SV???
 additivity_data_wide = complete_data.pivot(
     index=["encoding_time", "time", "session_id"], 
     values="dprime", 
@@ -282,6 +204,161 @@ point = sns.pointplot(
     err_kws={"linewidth": 2},  
     legend=False
 )
+
+# %%
+# archived
+# Code below has been archived
+
+# %%
+# D PRIME
+
+# descriptive
+print("\n" + "#### DPRIME ####" + "\n")
+print(complete_data.groupby(['condition_name', 'encoding_time'], observed=True)['dprime'].describe().reset_index())
+
+# tepeated measures ANOVA
+rm_anova = pg.rm_anova(
+    data=complete_data.loc[complete_data.condition!=0], 
+    dv='dprime', 
+    within=['condition_name', 'encoding_time'],
+    subject='session_id'
+    )
+print("\n##### ANOVA DPRIME #####\n", rm_anova)
+
+# post-hoc pairwise comparisons with Cohen's d
+posthocs = pg.pairwise_tests(
+    data=complete_data.loc[complete_data.condition!=0], 
+    dv='dprime',
+    within=['condition_name', 'encoding_time'],
+    subject='session_id',
+    effsize='cohen'
+    )
+print("\n##### POSTHOC DPRIME #####\n", posthocs)
+
+outname = "dprime_memory"
+if save:
+    rm_anova.to_csv(f'results/v1/{outname}_anova.csv')
+    posthocs.to_csv(f'results/v1/{outname}_posthocs.csv')
+
+# %%
+# POINTPLOT INTERACTION semantic and visual
+plt.figure(figsize=(4,4))
+point = sns.pointplot(
+    data=complete_data.loc[complete_data.condition!=0], 
+    x="time", 
+    y="p", 
+    hue="condition_name", 
+    hue_order= ["semantic", "visual"],
+    palette=color_dict,
+    errorbar=("ci", 95),
+    dodge=0.1,
+    markers="o",
+    linestyles="-",
+    capsize=0.1,              # same as barplot
+    err_kws={"linewidth": 1.5},  # same as barplot
+    legend=False
+)
+
+# point.set_ylim(bottom=0.2, top=1.2)
+
+# save 
+save=True
+if save:
+    outname = "pointplot_wm_proportions"
+    plt.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight", facecolor="white")
+    complete_data.to_csv(f"figures/v1_final/{outname}.csv", index=False)
+
+
+# %%
+# as HORIZONTAL BARPLOT with FacetGrid (long | short) 
+
+g = sns.FacetGrid(
+    data=complete_data,
+    col="encoding_time",
+    col_order=["long", "short"],
+    height=3,
+    aspect=1,
+    sharex=True,
+    sharey=True
+)
+
+g.map_dataframe(
+    sns.barplot,
+    x="dprime", # "p",
+    y="condition_name",
+    order=["semantic", "visual", "mixed"],
+    # hue="condition_name",
+    hue_order=["semantic", "visual", "mixed"],
+    palette=color_dict,
+    errorbar=("ci", 95),
+    capsize=0.1,
+    err_kws={"linewidth": 1.5},
+    orient="h",
+    legend=False
+)
+
+g.set_xlabels("dprime")
+g.set_ylabels("condition")
+g.set(xlim=(-0.2, 1.2))
+# g.set(xlim=(0.4, .8))
+g.set_titles(col_template="{col_name}")
+outname = "interaction_barplot"
+
+# save
+if save:
+    g.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight", facecolor="white")
+
+# %%
+# test SEMANTIC vs DISTRACTOR / VISUAL
+# 1. Repeated measures ANOVA
+rm_anova = pg.rm_anova(
+    data=complete_data.loc[complete_data.condition_name!="visual"], 
+    dv='dprime', 
+    within=['condition_name', 'encoding_time'],
+    subject='session_id'
+    )
+print("\n##### ANOVA #####\n", rm_anova)
+
+# 2. Post-hoc pairwise comparisons with Cohen's d
+posthocs = pg.pairwise_tests(
+    data=complete_data.loc[complete_data.condition_name!="visual"], 
+    dv='dprime',
+    within=['condition_name', 'encoding_time'],
+    subject='session_id',
+    effsize='cohen'
+    )
+print("\n##### POSTHOC #####\n", posthocs)
+
+# 3. Save results
+outname = "deprime_semantic_memory"
+if save:
+    rm_anova.to_csv(f'results/v1/{outname}_anova.csv')
+    posthocs.to_csv(f'results/v1/{outname}_posthocs.csv')
+
+# plot SEMANTIC MAIN effect
+plt.figure(figsize=(4,4))
+point = sns.pointplot(
+    data=complete_data.loc[complete_data.condition_name!="visual"], 
+    x="time", 
+    y="dprime", 
+    hue="condition_name", 
+    hue_order= ["semantic", "mixed"],
+    palette=color_dict,
+    errorbar=("ci", 95),
+    dodge=0.1,
+    markers="o",
+    linestyles="-",
+    capsize=0,             
+    err_kws={"linewidth": 2},
+    legend=False
+)
+
+point.set_ylim(bottom=-0.2, top=1.2)
+outname = "semantic_plot"
+
+if save: 
+    plt.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight", facecolor="white")
+
 
 # %%
 # regressing the direct dprime on the other two
@@ -367,11 +444,7 @@ for i, var1 in zip("VS", ["semantic", "visual"]):
     ax[i].set_xlabel(f"dprime_{var1}")
 
 plt.tight_layout()
-
-
-save = True
 outname = "additivity_plot"
 if save: 
     plt.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight", facecolor="white")
 
-# %%

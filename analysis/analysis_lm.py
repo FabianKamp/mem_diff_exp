@@ -15,22 +15,21 @@ import pingouin as pg
 import seaborn as sns
 
 # %%
+# set up the plotting
 
 # colors 
 color_dict = {
     "semantic": "#E69F00", 
-    "semantic_bc": "#E69F00", 
     "visual": "#0072B2", 
-    "visual_bc": "#0072B2", 
     "mixed": "#009E73", 
     "difference": "#000000",
-    "other": "#1A1A1A",
-    "short": "#AB47BC",
-    "long": "#FF9800",
-
+    "long": "#000000", 
+    "short": "#7474744B", 
 }
 
 colors_palette = list(color_dict.values())
+plt.rcParams['svg.fonttype'] = 'none'
+
 sns.set_palette(colors_palette)
 sns.set_theme(style="ticks")
 
@@ -40,7 +39,7 @@ sns.set_theme(style="ticks")
 # set working directory
 script_dir = os.path.dirname(os.path.abspath(__file__))
 os.chdir(os.path.dirname(script_dir))
-save = False
+SAVE = False
 
 # %%
 # load data - long term data
@@ -112,9 +111,8 @@ bar.xaxis.grid(False)
 
 plt.tight_layout()
 
-save = True
 outname = "dprime_lm"
-if save:
+if SAVE:
     plt.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight")
     lm_data[["session_id", "time", "dprime", "wm_test_condition"]].to_csv(f"figures/v1_final/{outname}.csv", index=False)
 
@@ -139,12 +137,12 @@ posthocs = pg.pairwise_tests(
 print(posthocs)
 
 # 3. Save results
-if save: 
+if SAVE: 
     rm_anova.to_csv(f'results/v1/{outname}_rm_anova.csv')
     posthocs.to_csv(f'results/v1/{outname}_posthocs.csv')
 
 # %% 
-# testing effect plots
+# testing effect 
 # add a column with the dprime difference to baseline
 testing_effect = lm_data[["session_id", "dprime", "wm_test_condition", "time", "encoding_time"]]
 testing_effect = testing_effect.pivot(
@@ -153,6 +151,7 @@ testing_effect = testing_effect.pivot(
     values="dprime" 
 ).reset_index()
 
+# baseline corrected
 testing_effect["visual_bc"] = testing_effect.visual - testing_effect.not_tested
 testing_effect["semantic_bc"] = testing_effect.semantic - testing_effect.not_tested
 
@@ -160,13 +159,7 @@ testing_effect = testing_effect.melt(
     id_vars=["session_id", "encoding_time", "time"], 
     value_vars=["visual_bc", "semantic_bc"], 
     var_name="wm_test_condition", 
-    value_name="dprime"
-)
-
-testing_effect["encoding_time"] = (
-    testing_effect
-    .encoding_time
-    .map(dict(short="short encoding", long="long encoding"))
+    value_name="delta_dprime"
 )
 
 testing_effect["wm_test_condition"] = (
@@ -175,40 +168,78 @@ testing_effect["wm_test_condition"] = (
     .map(dict(semantic_bc="semantic", visual_bc="visual"))
 )
 
-g = sns.FacetGrid(
+
+# %% 
+# SIMPLE BAR PLOT - restest effect
+bar = plt.figure(figsize=(7,5))
+sns.barplot(
     data=testing_effect,
-    col="encoding_time",
-    col_order=["long encoding", "short encoding"],
-    height=3,
-    aspect=1,
-    sharex=True,
-    sharey=True
+    x="wm_test_condition",
+    y="delta_dprime",
+    hue="encoding_time",
+    hue_order=["long", "short"],
+    order=["semantic", "visual"],
+    palette=color_dict,
+    errorbar={"ci",95},
+    capsize=0.3,
+    err_kws={"linewidth": 1.5}
 )
 
-g.map_dataframe(
-    sns.barplot,
+bar.suptitle("RETEST EFFECT")
+outname = "retest_effect_barplot"
+bar.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight", facecolor="white")
+
+# %% 
+# horizontal plot 
+fig, ax = plt.subplots(figsize=(6, 3))
+
+# background bars (no error bars)
+sns.barplot(
+    data=testing_effect,
     x="dprime",
-    y="wm_test_condition",
-    order=["semantic", "visual"],
-    # hue="condition_name",
+    y="encoding_time",
+    hue="wm_test_condition",
+    order=["long encoding", "short encoding"],
+    hue_order=["semantic", "visual"],
+    palette=color_dict,
+    errorbar=None,
+    orient="h",
+    alpha=.5,
+    ax=ax
+)
+
+# forest plot overlay (points + CI)
+sns.pointplot(
+    data=testing_effect,
+    x="encoding_time",
+    y="dprime",
+    hue="wm_test_condition",
+    order=["long encoding", "short encoding"],
     hue_order=["semantic", "visual"],
     palette=color_dict,
     errorbar=("ci", 95),
-    capsize=0.1,
-    err_kws={"linewidth": 1.5},
-    orient="h",
-    legend=False
+    capsize=0,
+    err_kws={"linewidth": 2.5},
+    markers="o",
+    markersize=12,
+    markeredgecolor="white",
+    markeredgewidth=1.5,
+    linestyles="none",
+    dodge=0.4,
+    ax=ax
 )
 
-g.set_xlabels("testing effect [delta d']")
-g.set_ylabels("wm test")
-# g.set(xlim=(-0.2, 1.2))
-# g.set(xlim=(0.4, .8))
-g.set_titles(col_template="{col_name}")
+ax.set_xlabel("testing effect [delta d']")
+ax.set_ylabel("encoding time")
+# keep only first two legend entries
+handles, labels = ax.get_legend_handles_labels()
+ax.legend(handles[:2], labels[:2], title="wm test", bbox_to_anchor=(1.02, 1), loc="upper left")
 outname = "interaction_barplot"
 
 # %% 
+# RETEST EFFECT
 # 1. Repeated measures ANOVA
+
 rm_anova = pg.rm_anova(
     data=testing_effect, 
     dv='dprime', 
@@ -217,6 +248,7 @@ rm_anova = pg.rm_anova(
     )
 print(rm_anova)
 print("\n\n")
+
 # 2. Post-hoc pairwise comparisons with Cohen's d
 posthocs = pg.pairwise_tests(
     data=testing_effect, 
@@ -228,7 +260,7 @@ posthocs = pg.pairwise_tests(
 print(posthocs)
 
 # 3. Save results
-if save: 
+if SAVE: 
     rm_anova.to_csv(f'results/v1/{outname}_rm_anova.csv')
     posthocs.to_csv(f'results/v1/{outname}_posthocs.csv')
 
@@ -293,9 +325,8 @@ point = sns.pointplot(
 point.set_ylim(0.5, None)
 point.set_yticks(np.arange(.5,.9,.1))
 
-save = True
 outname = "correct_lm_trials"
-if save:
+if SAVE:
     plt.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight")
 # %%
 
@@ -323,24 +354,85 @@ lm_by_wm_accuracy = (
 
 # Set condition order
 lm_by_wm_accuracy["condition_name"] = pd.Categorical(
-    lm_by_wm_accuracy["condition_name"], 
+    lm_by_wm_accuracy["condition_name"],
     categories=["visual", "semantic"]
 )
 
+# Convert correct_wm to descriptive labels
+lm_by_wm_accuracy["correct_wm"] = lm_by_wm_accuracy["correct_wm"].map({True: "correct", False: "incorrect"})
+
 # Plot
-palette = {"semantic": "#EF5350", "visual": "#26C6DA"}
-sns.boxplot(
+ax = sns.barplot(
     data=lm_by_wm_accuracy,
-    x="condition_name",
-    y="correct_lm",
-    hue="correct_wm",
-    palette=palette.values()
+    x="correct_lm",
+    y="correct_wm",
+    hue="condition_name",
+    palette=color_dict,
+    errorbar=None,
+    alpha=0.4,
+    orient="h",
+    legend=False
 )
 
-save = True
+sns.pointplot(
+    data=lm_by_wm_accuracy,
+    x="correct_lm",
+    y="correct_wm",
+    hue="condition_name",
+    # order=["True", "False"],
+    # hue_order=["semantic", "visual"],
+    palette=color_dict,
+    errorbar=("ci", 95),
+    capsize=0,
+    err_kws={"linewidth": 2.5},
+    markers="o",
+    markersize=12,
+    markeredgecolor="white",
+    markeredgewidth=1.5,
+    linestyles="none",
+    dodge=0.4,
+    ax=ax, 
+)
+
+ax.set_xlim(0.5, 1)
+
 outname = "correct_lm_trials"
-if save:
+if SAVE:
     plt.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight")
+
+
+# %%
+df = long_data.copy()
+df[["correct_wm", "correct_lm"]] = df[["correct_wm", "correct_lm"]].fillna(0).astype(int)
+
+
+df = (df
+    .groupby(["session_id", "condition_name", "encoding_time"])[["correct_wm", "correct_lm"]]
+    .mean()
+    .reset_index()
+    .pivot(index=["session_id", "encoding_time"], columns="condition_name")
+    .pipe(lambda d: d.set_axis(['_'.join(c) for c in d.columns], axis=1))
+    .loc[:,[("correct_wm_semantic"), ("correct_wm_visual"), ("correct_lm_mixed")]]
+    .rename(columns=dict(
+        correct_wm_semantic="hitr_wms", 
+        correct_wm_visual="hitr_wmv", 
+        correct_lm_mixed="hitr_lm"))
+    .assign(
+        wm_diff=lambda x: x["hitr_wms"] - x["hitr_wmv"],
+        wm_sum=lambda x: x["hitr_wms"] + x["hitr_wmv"]
+    )
+    .reset_index()
+)
+
+# %%
+# sns.pairplot(df[["correct_wm", "correct_lm", "encoding_time"]])
+
+# Or with vars parameter:
+# sns.pairplot(df, vars=["hitr_wms", "hitr_wmv", "hitr_lm"], hue="encoding_time")
+sns.pairplot(df, vars=["hitr_wms", "hitr_lm", "hitr_wmv"], hue="encoding_time", kind="reg")
+
+import pingouin as pg
+pg.pairwise_corr(df, columns=["hitr_wms", "hitr_wmv", "hitr_lm"])
 
 
 # %%

@@ -1,0 +1,15 @@
+{
+    "wave": {
+        "version_id": "M",
+        "wave_id": "M-PA",
+        "subject_number": 60
+    },
+    "stimuli": {
+        "exp_stimuli_dir": "stimuli/exp_stimuli_pilot",
+        "dist_stimuli_dir": "stimuli/dist_stimuli_pilot"
+    },
+    "memory_experiment": {
+        "load": 3,
+        "serial": 0
+    }
+}

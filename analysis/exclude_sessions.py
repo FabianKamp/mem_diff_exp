@@ -49,31 +49,27 @@ box.grid(alpha=.3)
 
 # %% 
 # exclude based on data quality
-blur_threshold = 3
-time_outs_threshold = 3
-fullscreen_exits_thresholds = 1
+
 attention_errors_threshold = 1
 
-low_quality_sessions = data_quality.loc[
-    (data_quality.blur > blur_threshold) |
-    (data_quality.time_outs > time_outs_threshold) |
-    (data_quality.fullscreenexit > fullscreen_exits_thresholds) |
+attention_check_failed = data_quality.loc[
     (data_quality.attention_check_errors > attention_errors_threshold), 
     "session_id"
 ].to_list()
 
-print("To exclude because of low quality: ", low_quality_sessions)
-print("n exluded: ", len(low_quality_sessions))
+print("To exclude because of low quality: ", attention_check_failed)
+print("n exluded: ", len(attention_check_failed))
+
 # %% 
 # mean accuracy threshold
 session_means = output_data.groupby("session_id")[["hits", "accuracy"]].mean()
 threshold = .5
 
 # excluded sessions if accuracy is below threshold
-bad_sessions = session_means.loc[session_means.accuracy<=threshold].index.to_list()
+below_random_accuracy = session_means.loc[session_means.accuracy<=threshold].index.to_list()
 
-print("To exclude because of low performance: ", bad_sessions)
-print("n exluded: ", len(bad_sessions))
+print("To exclude because of low performance: ", below_random_accuracy)
+print("n exluded: ", len(below_random_accuracy))
 
 # plot 
 fig, (ax_box, ax_scatter) = plt.subplots(
@@ -91,7 +87,7 @@ ax_scatter.scatter(jitter, session_means["accuracy"], alpha=0.5)
 # annotate the sessions to exclude
 texts = []
 for j, (session_id, row) in zip(jitter, session_means.iterrows()):
-    if session_id in bad_sessions: 
+    if session_id in below_random_accuracy: 
         c = "red" if session_id in returned_sessions else "black" 
         ax_scatter.text(
             j, row["accuracy"], session_id, c=c, fontsize=4, ha="center", va="center")
@@ -106,6 +102,7 @@ plt.tight_layout()
 # slow sessions
 session_means = output_data.groupby("session_id")["rt"].median()
 threshold = session_means.mean() + 2.5 * session_means.std()
+
 slow_sessions = session_means[session_means > threshold].index.tolist()
 
 print("To exclude because of slow reaction times: ", slow_sessions)
@@ -123,6 +120,7 @@ sns.boxplot(y=session_means, ax=ax_box)
 np.random.seed(420)
 jitter = np.random.uniform(-0.3, 0.3, size=len(session_means))
 ax_scatter.scatter(jitter, session_means, alpha=0.5)
+ax_scatter.axhline(3500)
 
 # annotate the sessions to exclude
 texts = []
@@ -141,17 +139,13 @@ plt.tight_layout()
 # save to json
 out_dict = {
     "returned": sorted(returned_sessions),
-    "low_quality_sessions": sorted(low_quality_sessions),
-    "bad_session": sorted(bad_sessions),
+    "attention_check_failed": sorted(attention_check_failed),
+    "below_random_accuracy": sorted(below_random_accuracy),
     "slow_session": sorted(slow_sessions),
-    "to_exclude": sorted(set(returned_sessions + low_quality_sessions + bad_sessions + slow_sessions))
+    "to_exclude": sorted(set(returned_sessions + attention_check_failed + below_random_accuracy + slow_sessions))
 }
 
-
-print("Total to exclude:", len(out_dict["to_exclude"]), sep="\t")
-print(json.dumps(out_dict, indent=4))
-
-# %%
+# save 
 with open("./output_data/excluded_sessions/exclude_sessions_v1.json", "w") as f: 
     json.dump(out_dict, f, indent=4)
 
@@ -167,5 +161,9 @@ box = sns.boxplot(
     showmeans=True
     )
 box.grid(alpha=.3)
+
+
+print("Total to exclude:", len(out_dict["to_exclude"]), sep="\t")
+print(json.dumps(out_dict, indent=4))
 
 # %%
