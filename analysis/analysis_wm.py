@@ -1,50 +1,42 @@
 # %% 
-# loading packages
+# loading 
 import os
 import json
 import numpy as np
 import pandas as pd
 import pingouin as pg 
-import tabulate
+from tabulate import tabulate
 import matplotlib.pyplot as plt
 import seaborn as sns
 
 # %%
-#  set directories
+#  set working directory
 script_dir = os.path.dirname(os.path.abspath(__file__))
 os.chdir(os.path.dirname(script_dir))
 
-# save or not no save
-save=True
-results_dir = "./results/v1_frequentist"
-figures_dir = "./figures/v1_final"
-
 # %%
+# plot/output settings
 # theme
 sns.set_theme(style="ticks")
-fg_size = (7,5)
+plt.rcParams['svg.fonttype'] = 'none' # for post processing 
+FIG_SIZE = (7,5) # for a5 landscape layout
 
 # colors 
-color_dict = {
+COLOR_PALETTE = {
     "semantic": "#E69F00", 
     "visual": "#0072B2", 
     "mixed": "#009E73", 
-    "difference": "#000000",
     "long": "#000000", 
-    "short": "#7474744B", 
+    "short": "#FF40CF", 
 }
-
-colors_palette = list(color_dict.values())
-sns.set_palette(colors_palette)
-
-# for post processing 
-plt.rcParams['svg.fonttype'] = 'none'
 
 # format table 
 def as_table(df): 
     return tabulate(df, headers='keys', tablefmt='github', floatfmt='.3g', showindex=False).replace('_', ' ')
 
 # %%
+# convience function to load the aggregated data
+
 def load_data():
     # load data - visual vs. semantic
     vs_data = pd.read_csv("./output_data/aggregated/aggregated_v1_vs.csv")
@@ -61,6 +53,8 @@ def load_data():
 
     # concat data files
     vs_data["p"] = vs_data["accuracy"]
+
+    ## RECODING MIXED: SEMANTIC == HIT
     mixed_data["p"] = mixed_data["percent_semantic"]
 
     rel_cols = ["session_id", "time", "condition_name", "condition", "dprime", "p"]
@@ -71,7 +65,7 @@ def load_data():
     complete_data = complete_data.assign(
         condition_name = pd.Categorical(
             complete_data.condition_name,
-            categories=['visual', 'semantic', 'mixed'],  
+            categories=['semantic', 'visual', 'mixed'],  
             ordered=True
         ),
         encoding_time = pd.Categorical(
@@ -86,7 +80,7 @@ complete_data = load_data()
 print("Total n = ", complete_data.session_id.nunique())
 
 # %%
-# Test VISUAL vs SEMANTIC vs VISUO-SEMANTIC PERCENTAGE
+# FREQUENTIST TEST VISUAL vs SEMANTIC vs MIXED PERCENTAGE
 result_str = "# WM RESULT TABLES"
 
 # DESCRIPTIVE
@@ -102,7 +96,7 @@ rm_anova = pg.rm_anova(
     within=['condition_name', 'encoding_time'],
     subject='session_id',
     )
-result_str += "\n\n## ANOVA\n"
+result_str += "\n\n## RM ANOVA\n"
 result_str += as_table(rm_anova[['Source', 'ddof1', 'ddof2', 'F', 'p_unc', 'ng2']])
 
 # POST-HOC pairwise comparisons with Cohen's d
@@ -118,22 +112,23 @@ result_str += "\n\n## POSTHOC\n"
 result_str += as_table(posthocs[['Contrast', 'condition_name', 'A', 'B', 'T', 'dof', 'p_unc', 'cohen']])
 
 # write out
-outname = "wm_result_tables.md"
-with open(f'results/v1/{outname}', 'w') as md: 
+print(result_str)
+OUTNAME_MD = "wm_result_tables.md"
+with open(f'results/v1/{OUTNAME_MD}', 'w') as md: 
     md.write(result_str)
 
 # %%
 # SIMPLE BARPLOT
 # SEMANTIC - VISUAL - PERCENTAGE CHOSEN
 
-bar = plt.figure(figsize=fg_size)
+bar = plt.figure(figsize=FIG_SIZE)
 ax = sns.barplot(
     data=complete_data,
     x="condition_name",
     y="p_centered",
     order=["semantic", "visual", "mixed"],
     hue="encoding_time",
-    palette={"long": "#000000", "short": "#FF40CF"},
+    palette=COLOR_PALETTE,
     errorbar=("ci", 95),
     capsize=0.3,
     err_kws={"linewidth": 1.5}
@@ -142,9 +137,15 @@ ax = sns.barplot(
 # re-map ticks
 ax.set_yticklabels(map(lambda tick: f"{tick + 0.5:.2f}", ax.get_yticks()))
 
-if save:
-    outname = "barplot_wm_percentage"
-    bar.savefig(f"figures/v1_final/{outname}.pdf", bbox_inches="tight", facecolor="white")
+# save figure for postprocessing
+OUTNAME_BARPLOT = "wm_proportion"
+bar.savefig(f"figures/v1/{OUTNAME_BARPLOT}.pdf", bbox_inches="tight", facecolor="white")
+
+# %%
+# ARCHIVED
+# Code below has been archived
+if input("Run archived code? (y/n): ").lower() != 'y':
+    raise SystemExit("Skipping archived code.")
 
 # %% 
 # TEST ADDITIVITY S = V + SV???
@@ -204,10 +205,6 @@ point = sns.pointplot(
     err_kws={"linewidth": 2},  
     legend=False
 )
-
-# %%
-# archived
-# Code below has been archived
 
 # %%
 # D PRIME

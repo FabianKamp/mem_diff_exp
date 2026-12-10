@@ -2,34 +2,39 @@
 # loading packages
 import os
 import json
-import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import statsmodels.formula.api as smf
-from scipy.stats import ttest_rel
 import pingouin as pg 
+from tabulate import tabulate
+import matplotlib.pyplot as plt
 import seaborn as sns
 
-# %% 
-# colors 
-color_dict = {
-    "semantic": "#E69F00", 
-    "visual": "#0072B2", 
-    "mixed": "#009E73", 
-    "difference": "#000000",
-}
-
-colors_palette = list(color_dict.values())
-sns.set_palette(colors_palette)
-sns.set_theme(style="ticks")
-
 # %%
-# set working directory
+#  set working directory
 script_dir = os.path.dirname(os.path.abspath(__file__))
 os.chdir(os.path.dirname(script_dir))
 
 # %%
-# load data
+# plot/output settings
+# theme
+sns.set_theme(style="ticks")
+plt.rcParams['svg.fonttype'] = 'none' # for post processing 
+FIG_SIZE = (7,3) # for a5 landscape layout
+
+# colors 
+COLOR_PALETTE = {
+    "semantic": "#E69F00", 
+    "visual": "#0072B2", 
+    "mixed": "#009E73", 
+    "long": "#000000", 
+    "short": "#FF40CF", 
+}
+
+# format table 
+def as_table(df): 
+    return tabulate(df, headers='keys', tablefmt='github', floatfmt='.3g', showindex=False).replace('_', ' ')
+
+# %%
+# convenience function to load data
 
 def load_data():
     # load data - visual vs. semantic
@@ -40,32 +45,173 @@ def load_data():
     with open("./output_data/excluded_sessions/exclude_sessions_v1.json", "r") as file:
         excluded = json.load(file)["to_exclude"]
 
+    print(f"Before exclusion: {vs_data.session_id.nunique()} sessions")
     vs_data = vs_data.loc[~vs_data.session_id.isin(excluded)]
     mixed_data = mixed_data.loc[~mixed_data.session_id.isin(excluded)]
+    print(f"After exclusion: {vs_data.session_id.nunique()} sessions")
 
     # concat data files
-    vs_data["p"] = vs_data["accuracy"]
-    mixed_data["p"] = mixed_data["percent_semantic"]
+    ## RECODING MIXED: SEMANTIC == HIT
+    mixed_data["rt_hit_thresh"], mixed_data["rt_error_thresh"] = mixed_data["rt_semantic_thresh"], mixed_data["rt_visual_thresh"]
 
-    rel_cols = ["session_id", "time", "condition_name", "condition", "dprime", "p", ""]
+    rel_cols = ["session_id", "time", "condition_name", "condition", "rt_hit_thresh", "rt_error_thresh"]
     complete_data = pd.concat([vs_data[rel_cols], mixed_data[rel_cols]])
 
     complete_data = complete_data.assign(
         condition_name = pd.Categorical(
             complete_data.condition_name,
-            categories=['visual', 'semantic', 'mixed'],  
+            categories=['semantic', 'visual', 'mixed'],  
             ordered=True
         ),
         encoding_time = pd.Categorical(
             complete_data.time.map({.4: "short", 2.: "long"}),
-            categories=['short', 'long'],  
+            categories=['long', 'short'],  
             ordered=True
         )
     )
+
+    # transform RT to wide format
+    complete_data = (complete_data
+        .rename(columns=dict(rt_hit_thresh="hit",rt_error_thresh="error"))
+        .melt(id_vars=["session_id", "time", "encoding_time", "condition", "condition_name"], 
+              value_vars=["hit", "error"], value_name="rt", var_name="response")
+    )
+
+    complete_data["rt"] /= 1000
+
     return complete_data
 
 complete_data = load_data()
 print("Total n = ", complete_data.session_id.nunique())
+
+# %%
+#### PURE CONDITIONS ####
+# HIT REACTION TIME
+result_str = "# WM REACTION TIME TABLES: VISUAL vs SEMANTIC"
+
+# WITHOUT MIXED
+# DESCRIPTIVE
+pure_data = complete_data.loc[(complete_data.condition_name!="mixed")&(complete_data.response=="hit")]
+descriptive = pure_data.groupby(['condition_name', 'encoding_time'], observed=True)['rt'].describe().reset_index()
+result_str += "\n\n## DESCRIPTIVE: RT CORRECT RESPONSES\n"
+result_str += as_table(descriptive)
+
+# REPEATED MEASURES ANOVA 
+rm_anova = pg.rm_anova(
+    data=pure_data, 
+    dv='rt', 
+    within=['condition_name', 'encoding_time'],
+    subject='session_id',
+    )
+result_str += "\n\n## RM ANOVA: RT CORRECT RESPONSES\n"
+rel_cols = ['Source', 'ddof1', 'ddof2', 'F', 'p_unc', 'ng2']
+result_str += as_table(rm_anova[rel_cols])
+
+# POST-HOC pairwise comparisons with Cohen's d
+posthocs = pg.pairwise_tests(
+    data=pure_data,
+    dv='rt',
+    within=['condition_name', 'encoding_time'],
+    subject='session_id',
+    effsize='cohen'
+    )
+result_str += "\n\n## POSTHOC: RT CORRECT RESPONSES\n"
+result_str += as_table(posthocs[['Contrast', 'condition_name', 'A', 'B', 'T', 'dof', 'p_unc', 'cohen']])
+
+### MIXED CONDITION ####
+result_str += "\n\n# WM REACTION TIME TABLES: MIXED"
+
+# DESCRIPTIVE
+mixed_data = complete_data.loc[complete_data.condition_name=="mixed"].copy()
+mixed_data["response"] = mixed_data["response"].map(dict(hit="semantic", error="visual"))
+
+descriptive = mixed_data.groupby(['response', 'encoding_time'], observed=True)['rt'].describe().reset_index()
+result_str += "\n\n## DESCRIPTIVE: RT MIXED RESPONSES\n"
+result_str += as_table(descriptive)
+
+# REPEATED MEASURES ANOVA 
+rm_anova = pg.rm_anova(
+    data=mixed_data, 
+    dv='rt', 
+    within=['response', 'encoding_time'],
+    subject='session_id',
+    )
+result_str += "\n\n## RM ANOVA: RT MIXED RESPONSES\n"
+rel_cols = ['Source', 'ddof1', 'ddof2', 'F', 'p_unc', 'ng2']
+result_str += as_table(rm_anova[rel_cols])
+
+# POST-HOC pairwise comparisons with Cohen's d
+posthocs = pg.pairwise_tests(
+    data=mixed_data,
+    dv='rt',
+    within=['response', 'encoding_time'],
+    subject='session_id',
+    effsize='cohen'
+    )
+result_str += "\n\n## POSTHOC: RT MIXED RESPONSES\n"
+result_str += as_table(posthocs[['Contrast', 'response', 'A', 'B', 'T', 'dof', 'p_unc', 'cohen']])
+
+# write out
+print(result_str)
+OUTNAME_MD = "wm_reaction_time_tables.md"
+with open(f'results/v1/{OUTNAME_MD}', 'w') as md: 
+    md.write(result_str)
+
+# %%
+# SIMPLE BARPLOT
+fig, (a,b) = plt.subplots(1,2,sharey=True,figsize=FIG_SIZE)
+sns.barplot(
+    data=pure_data,
+    x="condition_name",
+    y="rt",
+    order=["semantic", "visual"],
+    hue="encoding_time",
+    palette=COLOR_PALETTE,
+    errorbar=("ci", 95),
+    capsize=0.3,
+    err_kws={"linewidth": 1.5}, 
+    ax=a
+)
+a.set_title("Pure")
+a.set_ylim(bottom=1, top=1.8)
+
+sns.barplot(
+    data=mixed_data,
+    x="response",
+    y="rt",
+    order=["semantic", "visual"],
+    hue="encoding_time",
+    palette=COLOR_PALETTE,
+    errorbar=("ci", 95),
+    capsize=0.3,
+    err_kws={"linewidth": 1.5},
+    ax=b
+)
+b.set_title("Mixed")
+b.set_ylim(bottom=1, top=1.8)
+b.set_xticklabels(["semantic", "visual"])
+
+# %%
+# ARCHIVED
+# Code below has been archived
+if input("Run archived code? (y/n): ").lower() != 'y':
+    raise SystemExit("Skipping archived code.")
+
+# %%
+bar = plt.figure(figsize=FIG_SIZE)
+
+sns.barplot(
+    data=complete_data.loc[complete_data.condition_name == "mixed"],
+    x="response",
+    y="rt",
+    order=["hit", "error"],
+    hue="encoding_time",
+    palette=COLOR_PALETTE,
+    errorbar=("ci", 95),
+    capsize=0.3,
+    err_kws={"linewidth": 1.5}
+)
+b.set_xticklabels(["semantic", "visual"])
 
 # %%
 vs_data = pd.read_csv("./output_data/aggregated/aggregated_v1_vs.csv")
