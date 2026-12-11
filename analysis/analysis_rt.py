@@ -191,6 +191,10 @@ b.set_title("Mixed")
 b.set_ylim(bottom=1, top=1.8)
 b.set_xticklabels(["semantic", "visual"])
 
+# save figure for postprocessing
+OUTNAME_BARPLOT = "wm_reaction_times"
+fig.savefig(f"figures/v1/{OUTNAME_BARPLOT}.pdf", bbox_inches="tight", facecolor="white")
+
 # %%
 # ARCHIVED
 # Code below has been archived
